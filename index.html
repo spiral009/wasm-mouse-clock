@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>WASM Mouse Clock</title>
+<style>
+  html,body{margin:0;height:100%;background:#fafafa;font-family:Arial,Helvetica,sans-serif;overflow:hidden;cursor:crosshair}
+  .dot{position:absolute;width:16px;height:16px;font:bold 16px Arial;text-align:center;color:#000;pointer-events:none;will-change:top,left}
+  .face{position:absolute;text-align:center;font:bold 13px Arial;color:#000;pointer-events:none;will-change:top,left}
+  .date{position:absolute;width:14px;height:14px;text-align:center;font:bold 13px Arial;color:#117;pointer-events:none;will-change:top,left}
+  #note{position:fixed;left:12px;bottom:10px;color:#888;font-size:12px;line-height:1.4}
+  #note b{color:#555}
+</style>
+</head>
+<body>
+<div id="note">move your mouse · the clock + date trail chases the pointer<br>
+positions &amp; easing computed in <b>WebAssembly</b> (compiled from C) — JS only paints the DOM</div>
+<script>
+const ClockFromMouseX = 100, ClockFromMouseY = 0;
+
+// ---- build today's date string exactly like the original ----
+const DOW=["SUNDAY","MONDAY","TUESDAY","WEDNESDAY","THURSDAY","FRIDAY","SATURDAY"];
+const MON=["JANUARY","FEBRUARY","MARCH","APRIL","MAY","JUNE","JULY","AUGUST","SEPTEMBER","OCTOBER","NOVEMBER","DECEMBER"];
+const now=new Date();
+const dateStr=" "+DOW[now.getDay()]+" "+now.getDate()+" "+MON[now.getMonth()]+" "+now.getFullYear();
+
+const FACE="1 2 3 4 5 6 7 8 9 10 11 12".split(" ");
+const HOURS="...".split(""), MINS="....".split(""), SECS=".....".split("");
+
+// ---- create DOM elements (order must match wasm output: face,hours,minutes,seconds,date) ----
+function mk(cls,txt){const e=document.createElement("div");e.className=cls;e.textContent=txt;document.body.appendChild(e);return e;}
+const faceEls = FACE.map(t=>mk("face",t));
+const hourEls = HOURS.map(t=>mk("dot",t));
+const minEls  = MINS.map(t=>mk("dot",t));
+const secEls  = SECS.map(t=>mk("dot",t));
+const dateEls = dateStr.split("").map(t=>mk("date",t));
+const ALL = [...faceEls,...hourEls,...minEls,...secEls,...dateEls];
+
+// ---- mouse tracking ----
+let xmouse=window.innerWidth/2, ymouse=window.innerHeight/2;
+addEventListener("mousemove",e=>{ xmouse=e.clientX+ClockFromMouseX; ymouse=e.clientY+ClockFromMouseY; },{passive:true});
+addEventListener("touchmove",e=>{ const t=e.touches[0]; if(t){xmouse=t.clientX+ClockFromMouseX; ymouse=t.clientY+ClockFromMouseY;} },{passive:true});
+
+// ---- load wasm and run ----
+WebAssembly.instantiateStreaming(fetch("clock.wasm"),{env:{js_sin:Math.sin, js_cos:Math.cos}})
+.then(({instance})=>{
+  const {memory,set_counts,tick}=instance.exports;
+  set_counts(FACE.length,HOURS.length,MINS.length,SECS.length,dateEls.length);
+  const total=2*ALL.length;
+  function frame(){
+    const t=new Date();
+    const ptr=tick(xmouse,ymouse,t.getSeconds(),t.getMinutes(),t.getHours());
+    const o=new Float64Array(memory.buffer, ptr, total);
+    for(let i=0,j=0;i<ALL.length;i++){
+      ALL[i].style.top  = o[j++]+"px";
+      ALL[i].style.left = o[j++]+"px";
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})
+.catch(err=>{document.getElementById("note").innerHTML="WASM failed to load: "+err;});
+</script>
+</body>
+</html>
